@@ -69,7 +69,7 @@ The first time, Android asks to let Downloader install apps: choose **Settings**
 
 **4. Make Home open Shelf.** Settings → Accessibility → **Shelf** → **Enable** → **OK**. (On some TVs it's under Settings → System → Accessibility.)
 
-Android warns that the service "can collect all of the text you type". It shows that for every accessibility service. Shelf's helper ignores every button except Home, only checks which app is in front and whether its window is still blank, and nothing leaves the TV. It's also what gives you tvOS-style app switching (step 5 of the computer setup explains it; from the TV, it's already on).
+Android warns that the service "can collect all of the text you type". It shows that for every accessibility service. Shelf's helper only acts on Home, Settings and the remote's app buttons (Netflix, YouTube...), only checks which app is in front and whether its window is still blank, and nothing leaves the TV. It's also what gives you tvOS-style app switching (step 5 of the computer setup explains it; from the TV, it's already on).
 
 Press Home, and you're on Shelf.
 
@@ -136,6 +136,8 @@ Either way, `./tv.sh restore` puts the TV back exactly as it was.
 
 This turns on Shelf's accessibility helper (also under Settings → Accessibility → Shelf). When you press Home, it remembers what the app looked like. Opening the app again zooms into that picture and holds it over the app until the app has really drawn, so apps like YouTube no longer flash black on reopen. Coming back, the picture shrinks into the tile. It only checks which app is in front and whether its window is still blank, and nothing leaves the TV. Without it, apps fade in over a dark shade of their colour.
 
+The helper also keeps the remote's **app buttons** (Netflix, Prime Video, YouTube, Apple TV) and its **Settings** button working. The TV sends those to the Google TV home screen, which option A turns off, so without the helper they do nothing.
+
 ## Does it work on my TV?
 
 Probably, if it runs Google TV or Android TV, but it's only been tested on these:
@@ -151,6 +153,7 @@ Tried it on something else? Please [send a device report](https://github.com/Man
 ## Things to know
 
 - **Settings** is always on the grid (last by default, but you can move it).
+- **App and Settings buttons** on the remote need Shelf's helper when the Google TV home screen is off (option A). Settings opens TCL's quick settings panel on TCL TVs, Android's Settings elsewhere. App buttons other than YouTube's are set up for TCL's remote; on other remotes they may still do nothing ([send a device report](https://github.com/Manyl-Mansouri/shelf/issues/new?template=device-report.yml)).
 - **HDMI inputs:** use your remote's Input button, or Settings → Inputs.
 - **Voice search** should still work from the remote's mic button (the Assistant handles it, not the home screen).
 - Option A turns off the Google TV home screen itself, so anything that only lived there (like its profile switcher) is gone until you run `restore`.
@@ -174,9 +177,9 @@ Tried it on something else? Please [send a device report](https://github.com/Man
   - `Launch.kt`: the open/close zoom.
   - `AppRepository.kt` finds apps and loads artwork. It keeps the usage ordering, your manual order and the hidden set (SharedPreferences).
   - `Artwork.kt`: everything pre-rendered (Top Shelf art, logo cut-outs, blur, shadows).
-  - `HomeOverrideService.kt`: the accessibility helper (app pictures on Home, the cover while an app reopens) and option B.
+  - `HomeOverrideService.kt`: the accessibility helper (app pictures on Home, the cover while an app reopens, the remote's app and Settings buttons) and option B.
   - `AppSnapshots.kt`: the remembered app pictures.
-  - Keys sent with `adb shell input` skip accessibility services, so the helper's Home handling only shows up with the real remote.
+  - Keys sent with `adb shell input` skip accessibility services, so the helper's Home and remote-button handling only shows up with the real remote.
 
 ## License
 

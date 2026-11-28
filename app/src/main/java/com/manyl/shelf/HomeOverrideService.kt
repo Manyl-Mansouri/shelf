@@ -41,12 +41,11 @@ class HomeOverrideService : AccessibilityService() {
     private val watchTask = Runnable { watch() }
     /** A Home press we took is still down: keep its release from reaching Android as a second Home. */
     private var homeHeld = false
-    private var filterWanted = true
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        filterHome(!shelfInFront)
+        applyFilter()
     }
 
     override fun onDestroy() {
@@ -73,33 +72,75 @@ class HomeOverrideService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    /** Home is only held back (for the picture) while an app is in front, never on Shelf itself. */
-    private fun filterHome(on: Boolean) {
-        filterWanted = on
-        // Shelf is often back before the button is released; stop filtering only after it is.
-        if (!on && homeHeld) return
-        applyFilter(on)
-    }
-
-    private fun applyFilter(on: Boolean) {
+    /**
+     * Keys are filtered all the time: Home (held back for the picture while an app is in front,
+     * never on Shelf itself) and the remote's app buttons (see [APP_KEYS]), which must work on
+     * Shelf too.
+     */
+    private fun applyFilter() {
         val info = serviceInfo ?: return
-        val flags = if (on) info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-        else info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+        val flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
         if (flags != info.flags) serviceInfo = info.apply { this.flags = flags }
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode in APP_KEYS) return appKey(event)
+        if (event.keyCode in SETTINGS_KEYS) return settingsKey(event)
         if (event.keyCode != KeyEvent.KEYCODE_HOME || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            // On Shelf itself, Home is Shelf's own (back to the top).
+            if (shelfInFront) return false
             homeHeld = true
             // Still covered: the app hasn't drawn anything worth a picture. Go home under the
             // cover; Shelf, already showing the same picture, lifts it once it has the screen.
             if (cover != null) goHomeNow() else snapThenGoHome()
         } else if (event.action == KeyEvent.ACTION_UP && homeHeld) {
+            // Shelf is often back before the button is released; keep the release from
+            // reaching Android as a second Home.
             homeHeld = false
-            if (!filterWanted) applyFilter(false)
+        } else {
+            return false
         }
         return true
+    }
+
+    /**
+     * The remote's app buttons (Netflix, YouTube...). The TV sends them to the stock launcher,
+     * which is switched off when Shelf has taken over, so they'd do nothing. Opens the app here
+     * instead, unless the stock launcher is on to handle them or the app isn't installed.
+     */
+    private fun appKey(event: KeyEvent): Boolean {
+        if (stockLauncherOn()) return false
+        val pkg = APP_KEYS.getValue(event.keyCode)
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg)
+            ?: return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        return true
+    }
+
+    /**
+     * The remote's Settings button. Google TV's settings panel lives in the stock launcher, so
+     * with it off the button did nothing. Opens TCL's quick settings panel where there is one,
+     * else Android's Settings.
+     */
+    private fun settingsKey(event: KeyEvent): Boolean {
+        if (stockLauncherOn()) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val tcl = Intent(TCL_SETTINGS_ACTION).setClassName(TCL_SETTINGS_PKG, TCL_SETTINGS_SERVICE)
+                .putExtra("Type", "quicksettings")
+            val shown = runCatching { startService(tcl) != null }.getOrDefault(false)
+            if (!shown) runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        return true
+    }
+
+    private fun stockLauncherOn(): Boolean = STOCK_LAUNCHERS.any {
+        runCatching { packageManager.getApplicationInfo(it, 0).enabled }.getOrDefault(false)
     }
 
     private fun goHomeNow() {
@@ -264,6 +305,24 @@ class HomeOverrideService : AccessibilityService() {
         /** Marks a bounce from the stock launcher, which is not a Home press on Shelf. */
         const val EXTRA_REDIRECT = "com.manyl.shelf.REDIRECT"
         private val STOCK_LAUNCHERS = setOf("com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher")
+
+        /**
+         * The remote's app buttons and the app each opens. YouTube's is Android's own; the rest
+         * are TCL's codes (seen on a TCL Google TV with an RC813 remote). Disney+ is left out:
+         * TCL opens it itself.
+         */
+        private val APP_KEYS = mapOf(
+            KeyEvent.KEYCODE_BUTTON_3 to "com.google.android.youtube.tv",
+            4062 to "com.netflix.ninja",
+            4099 to "com.amazon.amazonvideo.livingroom",
+            4160 to "com.apple.atve.androidtv.appletv",
+        )
+
+        /** The Settings button: TCL's remote sends NOTIFICATION, others SETTINGS. */
+        private val SETTINGS_KEYS = setOf(KeyEvent.KEYCODE_NOTIFICATION, KeyEvent.KEYCODE_SETTINGS)
+        private const val TCL_SETTINGS_ACTION = "com.tcl.settings.SHOW_WINDOW"
+        private const val TCL_SETTINGS_PKG = "com.android.tv.settings"
+        private const val TCL_SETTINGS_SERVICE = "com.tcl.settings.ShowWindowService"
         /** Never keep the screen covered longer than this, whatever the app is doing. */
         private const val MAX_COVER_MS = 2600L
         /** For a window that can't be looked at: about how long a reopening app takes to redraw. */
@@ -285,10 +344,6 @@ class HomeOverrideService : AccessibilityService() {
         internal var instance: HomeOverrideService? = null
             private set
 
-        internal var shelfInFront = false
-            set(value) {
-                field = value
-                instance?.filterHome(!value)
-            }
+        @Volatile internal var shelfInFront = false
     }
 }
